@@ -48,10 +48,9 @@ fn matching_command_action_is_queued_and_waited_by_worker_runner() {
     assert_eq!(stats.failed_commands, 0);
 }
 
-#[test]
-fn matching_slider_step_action_is_queued_and_waited_by_worker_runner() {
+fn recording_slider_dispatcher() -> (ActionDispatcher, mpsc::Receiver<Vec<String>>) {
     let (sender, receiver) = mpsc::channel();
-    let mut dispatcher = ActionDispatcher::with_runner_and_sliders(
+    let dispatcher = ActionDispatcher::with_runner_and_sliders(
         Vec::new(),
         vec![slider_binding(
             Zone::Left,
@@ -67,7 +66,12 @@ fn matching_slider_step_action_is_queued_and_waited_by_worker_runner() {
         },
     )
     .expect("dispatcher should start");
+    (dispatcher, receiver)
+}
 
+#[test]
+fn matching_slider_step_action_is_queued_and_waited_by_worker_runner() {
+    let (mut dispatcher, receiver) = recording_slider_dispatcher();
     dispatcher.dispatch_slider_step(slider_step(Zone::Left, SliderDirection::Down));
     let argv = receiver
         .recv_timeout(Duration::from_secs(1))
@@ -83,6 +87,25 @@ fn matching_slider_step_action_is_queued_and_waited_by_worker_runner() {
     assert_eq!(stats.started_commands, 1);
     assert_eq!(stats.succeeded_commands, 1);
     assert_eq!(stats.failed_commands, 0);
+}
+
+#[test]
+fn failed_keyboard_setup_on_reload_keeps_previous_slider_commands() {
+    let (mut dispatcher, receiver) = recording_slider_dispatcher();
+    let config =
+        crate::config::EdgepadConfig::parse(include_str!("../../examples/zenbook-s14.toml"))
+            .unwrap();
+    let err = dispatcher
+        .reconfigure_with(config.gestures, config.sliders, || {
+            Err(std::io::ErrorKind::PermissionDenied.into())
+        })
+        .unwrap_err();
+    assert!(err.contains("/dev/uinput"));
+    dispatcher.dispatch_slider_step(slider_step(Zone::Left, SliderDirection::Up));
+    assert_eq!(
+        receiver.recv_timeout(Duration::from_secs(1)).unwrap(),
+        ["pamixer", "-d", "3"]
+    );
 }
 
 #[test]
@@ -186,14 +209,16 @@ fn reconfigure_replaces_gesture_and_slider_lookups_without_restarting_worker() {
     .expect("dispatcher should start");
 
     dispatcher.dispatch_gesture(gesture(Zone::Right, GestureDirection::Down));
-    dispatcher.reconfigure(
-        vec![binding(
-            Zone::Right,
-            GestureDirection::Down,
-            GestureActionConfig::Log,
-        )],
-        Vec::new(),
-    );
+    dispatcher
+        .reconfigure(
+            vec![binding(
+                Zone::Right,
+                GestureDirection::Down,
+                GestureActionConfig::Log,
+            )],
+            Vec::new(),
+        )
+        .unwrap();
     dispatcher.dispatch_gesture(gesture(Zone::Right, GestureDirection::Down));
     let stats = dispatcher.shutdown();
 

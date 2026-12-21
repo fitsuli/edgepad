@@ -1,14 +1,17 @@
-//! Run configured commands off the input thread.
+//! Run configured actions off the input thread.
 //!
 //! A single worker preserves command order. Its bounded queue drops new actions
 //! when full, so a slow command cannot block touchpad forwarding or grow an
 //! unlimited backlog of slider steps.
 
-use crate::config::{GestureActionConfig, GestureBindingConfig, SliderBindingConfig};
+use crate::config::{
+    GestureActionConfig, GestureBindingConfig, SliderActionConfig, SliderBindingConfig,
+};
 use crate::core::{Gesture, SliderStep};
 use crate::proxy::GestureHandler;
 
 mod command;
+mod keys;
 mod process;
 mod stats;
 #[cfg(test)]
@@ -19,7 +22,8 @@ pub use command::{ActionCommandRunner, ActionCommandStatus, ActionShutdownToken}
 pub use process::ProcessCommandRunner;
 pub use stats::ActionDispatcherStats;
 
-use command::ActionSource;
+use command::{Action, ActionSource};
+use keys::MediaKeyboard;
 use worker::ActionWorker;
 
 /// Dropping the dispatcher requests cancellation and waits up to one second
@@ -29,6 +33,7 @@ pub struct ActionDispatcher {
     bindings: Vec<GestureBindingConfig>,
     sliders: Vec<SliderBindingConfig>,
     worker: ActionWorker,
+    keyboard: Option<MediaKeyboard>,
 }
 
 impl ActionDispatcher {
@@ -64,11 +69,14 @@ impl ActionDispatcher {
     where
         R: ActionCommandRunner,
     {
-        Ok(Self {
-            bindings,
-            sliders,
+        let mut dispatcher = Self {
+            bindings: Vec::new(),
+            sliders: Vec::new(),
             worker: ActionWorker::start(queue_capacity, runner)?,
-        })
+            keyboard: None,
+        };
+        dispatcher.reconfigure(bindings, sliders)?;
+        Ok(dispatcher)
     }
 
     pub fn dispatch_gesture(&mut self, gesture: Gesture) {
@@ -91,9 +99,10 @@ impl ActionDispatcher {
                 self.worker.stats.increment_log_actions();
                 eprintln!("edgepad action log: {}", ActionSource::Gesture(gesture));
             }
-            GestureActionConfig::Command { argv } => self
-                .worker
-                .enqueue(ActionSource::Gesture(gesture), argv.clone()),
+            GestureActionConfig::Command { argv } => self.worker.enqueue(
+                ActionSource::Gesture(gesture),
+                Action::Program(argv.clone()),
+            ),
         }
     }
 
@@ -112,25 +121,48 @@ impl ActionDispatcher {
         };
 
         self.worker.stats.increment_matched_slider_steps();
-        self.worker.enqueue(
-            ActionSource::SliderStep(step),
-            slider.action_for(step.direction).argv.clone(),
-        );
+        let action = match slider.action_for(step.direction) {
+            SliderActionConfig::Command { argv } => Action::Program(argv.clone()),
+            SliderActionConfig::Keys(keys) => Action::Keys {
+                keyboard: self.keyboard.clone().expect("configured media keyboard"),
+                keys: *keys,
+            },
+        };
+        self.worker.enqueue(ActionSource::SliderStep(step), action);
     }
 
     pub fn stats(&self) -> ActionDispatcherStats {
         self.worker.stats.snapshot()
     }
 
-    /// Replace bindings for future dispatches. Already queued commands keep
-    /// their original argv, so a reload does not reinterpret an earlier gesture.
+    /// Replace bindings for future dispatches. Already queued actions keep
+    /// their original arguments and any device they still need.
     pub fn reconfigure(
         &mut self,
         bindings: Vec<GestureBindingConfig>,
         sliders: Vec<SliderBindingConfig>,
-    ) {
+    ) -> Result<(), String> {
+        self.reconfigure_with(bindings, sliders, MediaKeyboard::open)
+    }
+
+    fn reconfigure_with(
+        &mut self,
+        bindings: Vec<GestureBindingConfig>,
+        sliders: Vec<SliderBindingConfig>,
+        open_keyboard: impl FnOnce() -> std::io::Result<MediaKeyboard>,
+    ) -> Result<(), String> {
+        if sliders.iter().any(SliderBindingConfig::uses_keys) {
+            if self.keyboard.is_none() {
+                self.keyboard = Some(open_keyboard().map_err(|err| {
+                    format!("failed to create edgepad-keys via /dev/uinput: {err}")
+                })?);
+            }
+        } else {
+            self.keyboard = None;
+        }
         self.bindings = bindings;
         self.sliders = sliders;
+        Ok(())
     }
 
     pub fn shutdown(self) -> ActionDispatcherStats {

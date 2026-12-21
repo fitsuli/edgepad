@@ -47,8 +47,15 @@ pub(super) enum RawGestureActionConfig {
 pub(super) struct RawSliderBindingConfig {
     pub(super) zone: String,
     pub(super) step: Option<f32>,
-    pub(super) up: Option<Vec<String>>,
-    pub(super) down: Option<Vec<String>>,
-    pub(super) left: Option<Vec<String>>,
-    pub(super) right: Option<Vec<String>>,
+    pub(super) up: Option<RawSliderActionConfig>,
+    pub(super) down: Option<RawSliderActionConfig>,
+    pub(super) left: Option<RawSliderActionConfig>,
+    pub(super) right: Option<RawSliderActionConfig>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub(super) enum RawSliderActionConfig {
+    Command(Vec<String>),
+    Keys { keys: Vec<String> },
 }

@@ -2,7 +2,7 @@ use std::fs;
 use std::io;
 use std::os::fd::{AsRawFd, RawFd};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use evdev::raw_stream::RawDevice;
 use evdev::{AbsoluteAxisCode, Device, EventType, InputEvent, KeyCode, PropType};
@@ -151,6 +151,10 @@ impl KeyboardMonitor {
         };
     }
 
+    pub(crate) fn fds(&self) -> impl Iterator<Item = RawFd> + '_ {
+        self.keyboards.iter().map(AsRawFd::as_raw_fd)
+    }
+
     pub fn names(&self) -> Vec<String> {
         self.keyboards
             .iter()
@@ -235,33 +239,46 @@ fn touch_snapshot_is_down(btn_touch_down: bool, mt_tracking_ids: &[i32]) -> bool
     btn_touch_down || mt_tracking_ids.iter().any(|tracking_id| *tracking_id >= 0)
 }
 
-fn wait_for_fd_readable(fd: RawFd, timeout: Duration) -> io::Result<bool> {
-    let mut poll_fd = libc::pollfd {
+pub(crate) fn read_interest(fd: RawFd) -> libc::pollfd {
+    libc::pollfd {
         fd,
         events: libc::POLLIN,
         revents: 0,
-    };
-    let timeout_ms = poll_timeout_ms(timeout);
+    }
+}
 
+pub(crate) fn wait_for_fd_readable(fd: RawFd, timeout: Duration) -> io::Result<bool> {
+    let mut fds = [read_interest(fd)];
+    poll_readable(&mut fds, Some(timeout))?;
+    readable(&fds[0])
+}
+
+pub(crate) fn readable(fd: &libc::pollfd) -> io::Result<bool> {
+    if fd.revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
+        return Err(io::Error::from_raw_os_error(libc::ENODEV));
+    }
+    Ok(fd.revents & libc::POLLIN != 0)
+}
+
+pub(crate) fn poll_readable(fds: &mut [libc::pollfd], timeout: Option<Duration>) -> io::Result<()> {
+    let started = timeout.filter(|t| !t.is_zero()).map(|_| Instant::now());
     loop {
-        let result = unsafe { libc::poll(&mut poll_fd, 1, timeout_ms) };
+        let timeout_ms = timeout.map_or(-1, |timeout| {
+            let remaining =
+                started.map_or(timeout, |start| timeout.saturating_sub(start.elapsed()));
+            remaining
+                .as_nanos()
+                .div_ceil(1_000_000)
+                .min(i32::MAX as u128) as i32
+        });
+        let result = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout_ms) };
         if result >= 0 {
-            return Ok(result > 0);
+            return Ok(());
         }
-
         let err = io::Error::last_os_error();
         if err.kind() != io::ErrorKind::Interrupted {
             return Err(err);
         }
-    }
-}
-
-fn poll_timeout_ms(timeout: Duration) -> i32 {
-    let millis = timeout.as_millis();
-    if millis == 0 {
-        0
-    } else {
-        millis.min(i32::MAX as u128) as i32
     }
 }
 

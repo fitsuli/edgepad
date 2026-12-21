@@ -2,7 +2,7 @@ use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use super::command::{ActionCommand, ActionSource};
+use super::command::{Action, ActionCommand, ActionSource};
 use super::stats::SharedActionStats;
 use super::{ActionCommandRunner, ActionDispatcherStats, ActionShutdownToken};
 
@@ -46,12 +46,12 @@ impl ActionWorker {
         })
     }
 
-    pub(super) fn enqueue(&self, source: ActionSource, argv: Vec<String>) {
+    pub(super) fn enqueue(&self, source: ActionSource, action: Action) {
         let Some(running) = &self.running else {
             self.stats.increment_dropped_commands();
             return;
         };
-        match running.sender.try_send(ActionCommand { source, argv }) {
+        match running.sender.try_send(ActionCommand { source, action }) {
             Ok(()) => self.stats.increment_queued_commands(),
             Err(TrySendError::Full(_)) | Err(TrySendError::Disconnected(_)) => {
                 self.stats.increment_dropped_commands();
@@ -108,21 +108,11 @@ fn run_action_worker<R>(
         }
 
         stats.increment_started_commands();
-        match runner.run(&command.argv, &shutdown) {
-            Ok(status) if status.success => stats.increment_succeeded_commands(),
-            Ok(_) => {
-                stats.increment_failed_commands();
-                eprintln!(
-                    "edgepad action command exited unsuccessfully: {} argv={:?}",
-                    command.source, command.argv
-                );
-            }
+        match command.run(&mut runner, &shutdown) {
+            Ok(()) => stats.increment_succeeded_commands(),
             Err(err) => {
                 stats.increment_failed_commands();
-                eprintln!(
-                    "edgepad action command failed: {} argv={:?}: {err}",
-                    command.source, command.argv
-                );
+                eprintln!("edgepad action {err}");
             }
         }
     }

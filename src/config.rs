@@ -18,7 +18,7 @@ mod runtime;
 mod validation;
 
 pub use bindings::{
-    CommandActionConfig, GestureActionConfig, GestureBindingConfig, SliderBindingConfig,
+    GestureActionConfig, GestureBindingConfig, MediaKeys, SliderActionConfig, SliderBindingConfig,
 };
 pub use device::{DeviceConfig, DeviceResolveError};
 pub use validation::parse_edge_width;

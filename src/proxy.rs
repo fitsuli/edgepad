@@ -2,10 +2,6 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc,
-};
 use std::time::Duration;
 
 use crate::core::{
@@ -16,11 +12,13 @@ use crate::core::{
 mod error;
 mod live;
 mod session;
+mod stop;
 #[cfg(test)]
 mod test_support;
 
 pub use crate::config::DEFAULT_EDGE_WIDTH;
 pub use error::ProxyError;
+pub use stop::StopToken;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProxyMode {
@@ -77,25 +75,6 @@ impl ProxyRunLimit {
 pub enum StopAfterFrameLimit {
     Immediately,
     WhenIdle,
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct StopToken {
-    stopped: Arc<AtomicBool>,
-}
-
-impl StopToken {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn stop(&self) {
-        self.stopped.store(true, Ordering::SeqCst);
-    }
-
-    pub fn is_stopped(&self) -> bool {
-        self.stopped.load(Ordering::SeqCst)
-    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

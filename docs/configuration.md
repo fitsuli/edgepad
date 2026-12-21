@@ -56,7 +56,24 @@ sideways drift no longer cancels the slide.
 
 ## Actions
 
-An action is an array containing a program and its arguments. The program must
+Slider directions can send media keys directly through a virtual keyboard
+named `edgepad-keys`. Edgepad creates it through `/dev/uinput` when a slider
+uses `keys`. Each step presses the keys in order and releases them in reverse
+order. Your desktop handles the shortcut. No helper process runs.
+
+```toml
+[[sliders]]
+zone = "left"
+up = { keys = ["KEY_LEFTSHIFT", "KEY_VOLUMEUP"] }
+down = { keys = ["KEY_LEFTSHIFT", "KEY_VOLUMEDOWN"] }
+```
+
+Choose one of `KEY_VOLUMEUP`, `KEY_VOLUMEDOWN`, `KEY_BRIGHTNESSUP` or
+`KEY_BRIGHTNESSDOWN`. You can put `KEY_LEFTSHIFT` first as a modifier.
+The [Zenbook S14 example](../examples/zenbook-s14.toml) uses Shift for volume
+and plain keys for brightness.
+
+A command action is an array containing a program and its arguments. The program must
 be installed and available on the user service's `PATH`, or specified by its
 full path. Run `edgepad doctor` to check for missing commands.
 

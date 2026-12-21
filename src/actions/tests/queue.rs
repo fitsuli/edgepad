@@ -44,10 +44,12 @@ fn queued_gesture_and_slider_commands_keep_their_argv_across_reload() {
     );
     dispatcher.dispatch_gesture(gesture(Zone::Left, GestureDirection::Tap));
     dispatcher.dispatch_slider_step(slider_step(Zone::Bottom, SliderDirection::Right));
-    dispatcher.reconfigure(
-        vec![command_binding(Zone::Left, &["new-gesture"])],
-        vec![slider("new-slider")],
-    );
+    dispatcher
+        .reconfigure(
+            vec![command_binding(Zone::Left, &["new-gesture"])],
+            vec![slider("new-slider")],
+        )
+        .unwrap();
     dispatcher.dispatch_gesture(gesture(Zone::Left, GestureDirection::Tap));
     dispatcher.dispatch_slider_step(slider_step(Zone::Bottom, SliderDirection::Right));
 

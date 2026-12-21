@@ -1,10 +1,14 @@
+use std::io;
+use std::os::fd::{AsRawFd, RawFd};
 use std::path::Path;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use evdev::{raw_stream::RawDevice, AbsoluteAxisCode, PropType};
 
 use crate::core::{Capabilities, ResyncContact, SlotSnapshot};
-use crate::device::{mt_slot_values, physical_touch_is_down, wait_for_raw_device_events};
+use crate::device::{
+    mt_slot_values, physical_touch_is_down, poll_readable, read_interest, readable,
+};
 use crate::dump::capabilities_from_raw_device;
 use crate::raw::{
     is_pointer_button_code, RawEvent, RawFrame, RawOutputSink, RecordingRawOutputSink,
@@ -17,7 +21,7 @@ use crate::uinput::{
 use super::session::{ProxyInputEvent, ProxySession, ResyncSnapshot, SessionConfig, SessionStep};
 use super::{
     GestureHandler, ProxyError, ProxyMode, ProxyRunConfig, ProxyRunLimit, ProxyRunSummary,
-    ProxyRuntimeStats,
+    ProxyRuntimeStats, StopToken,
 };
 
 const UINPUT_UNGRAB_SETTLE_DELAY: Duration = Duration::from_millis(30);
@@ -362,11 +366,26 @@ where
     let capabilities = config.capabilities;
     let palm_rejection = config.engine_options.palm_rejection;
     let mut session = ProxySession::new(config, limit)?;
+    let mut fds = Vec::new();
     loop {
-        let timeout = session.poll_timeout(Instant::now());
-        let fetched = fetch_proxy_events(device, timeout)?;
-        session.observe_keyboards();
-        let Some(events) = fetched else {
+        let ready = wait_for_proxy_events(
+            &mut fds,
+            device.as_raw_fd(),
+            session.keyboard_fds(),
+            session.stop_token(),
+            session.poll_timeout(Instant::now()),
+        )
+        .map_err(|err| format!("failed to wait for proxy events: {err}"))?;
+        let events = if ready.touchpad {
+            Some(fetch_proxy_events(device)?)
+        } else {
+            None
+        };
+        // A key press and a new contact can both arrive between poll and the read.
+        if ready.touchpad || ready.keyboards {
+            session.observe_keyboards();
+        }
+        let Some(events) = events else {
             if session.on_idle_poll(Instant::now(), sink, handler)? {
                 return Ok(session.into_stats());
             }
@@ -401,19 +420,40 @@ where
     }
 }
 
-fn fetch_proxy_events(
-    device: &mut RawDevice,
+#[derive(Debug, PartialEq, Eq)]
+struct ProxyReady {
+    touchpad: bool,
+    keyboards: bool,
+}
+
+fn wait_for_proxy_events(
+    fds: &mut Vec<libc::pollfd>,
+    touchpad: RawFd,
+    keyboards: impl Iterator<Item = RawFd>,
+    stop: Option<&StopToken>,
     timeout: Option<Duration>,
-) -> Result<Option<Vec<ProxyInputEvent>>, String> {
-    if let Some(timeout) = timeout {
-        let ready = wait_for_raw_device_events(device, timeout)
-            .map_err(|err| format!("failed to wait for proxy events: {err}"))?;
-        if !ready {
-            return Ok(None);
+) -> io::Result<ProxyReady> {
+    fds.clear();
+    fds.push(read_interest(touchpad));
+    if let Some(stop) = stop {
+        fds.push(read_interest(stop.wakeup_fd()?));
+    }
+    let keyboard_start = fds.len();
+    fds.extend(keyboards.map(read_interest));
+    poll_readable(fds, timeout)?;
+    if let Some(stop) = stop {
+        if readable(&fds[1])? {
+            stop.consume_wakeup()?;
         }
     }
+    Ok(ProxyReady {
+        touchpad: readable(&fds[0])?,
+        keyboards: fds[keyboard_start..].iter().any(|fd| fd.revents != 0),
+    })
+}
 
-    let events = device
+fn fetch_proxy_events(device: &mut RawDevice) -> Result<Vec<ProxyInputEvent>, String> {
+    device
         .fetch_events()
         .map_err(|err| format!("failed to read events from proxy device: {err}"))?
         .map(|event| {
@@ -426,8 +466,7 @@ fn fetch_proxy_events(
                 timestamp: Some(timestamp),
             })
         })
-        .collect::<Result<Vec<_>, String>>()?;
-    Ok(Some(events))
+        .collect()
 }
 
 fn emit_proxy_settle_output<S>(

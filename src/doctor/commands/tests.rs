@@ -43,7 +43,7 @@ fn find_executable_in_path_finds_executable_file() {
 
 #[test]
 fn command_checks_group_gestures_and_both_slider_axes_by_executable() {
-    use crate::config::{CommandActionConfig, SliderBindingConfig};
+    use crate::config::{SliderActionConfig, SliderBindingConfig};
 
     let dir = crate::doctor::test_support::TestDir::new();
     let alpha = dir.executable("alpha");
@@ -59,15 +59,15 @@ fn command_checks_group_gestures_and_both_slider_axes_by_executable() {
                 zone: Zone::Left,
                 axis: SliderAxis::Vertical,
                 step: 0.1,
-                negative: CommandActionConfig::new(["alpha"]).unwrap(),
-                positive: CommandActionConfig::new(["beta"]).unwrap(),
+                negative: SliderActionConfig::command(["alpha"]).unwrap(),
+                positive: SliderActionConfig::command(["beta"]).unwrap(),
             },
             SliderBindingConfig {
                 zone: Zone::Bottom,
                 axis: SliderAxis::Horizontal,
                 step: 0.1,
-                negative: CommandActionConfig::new(["beta"]).unwrap(),
-                positive: CommandActionConfig::new(["alpha"]).unwrap(),
+                negative: SliderActionConfig::command(["beta"]).unwrap(),
+                positive: SliderActionConfig::command(["alpha"]).unwrap(),
             },
         ],
         ..EdgepadConfig::default()
@@ -118,4 +118,24 @@ fn explicit_executables_work_without_path_and_path_search_skips_nonexecutables()
     let missing = command_check("tool", &[], None);
     assert_eq!(missing.status, CheckStatus::Fail);
     assert!(missing.detail.contains("not found in PATH"));
+}
+
+#[test]
+fn doctor_checks_only_executables_in_mixed_slider_bindings() {
+    let config = EdgepadConfig::parse(
+        r#"
+        [[sliders]]
+        zone = "top"
+        left = { keys = ["KEY_VOLUMEUP"] }
+        right = ["edgepad-keys", "volume-up"]
+    "#,
+    )
+    .unwrap();
+    let checks = check_with_path(&config, None);
+    assert_eq!(checks.len(), 2);
+    assert_eq!(checks[0].status, CheckStatus::Fail);
+    assert!(checks[0].detail.contains("edgepad-keys"));
+    assert!(checks[0].detail.contains("top.right"));
+    assert_eq!(checks[1].status, CheckStatus::Ok);
+    assert!(checks[1].detail.contains("native media keys"));
 }

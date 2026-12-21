@@ -215,12 +215,12 @@ fn edgepad_config_parses_vertical_slider_with_default_step() {
     assert_eq!(config.sliders[0].axis, SliderAxis::Vertical);
     assert_eq!(config.sliders[0].step, DEFAULT_SLIDER_STEP);
     assert_eq!(
-        config.sliders[0].negative.argv,
-        vec!["pamixer".to_string(), "-d".to_string(), "3".to_string()]
+        config.sliders[0].negative,
+        SliderActionConfig::command(["pamixer", "-d", "3"]).unwrap()
     );
     assert_eq!(
-        config.sliders[0].positive.argv,
-        vec!["pamixer".to_string(), "-i".to_string(), "3".to_string()]
+        config.sliders[0].positive,
+        SliderActionConfig::command(["pamixer", "-i", "3"]).unwrap()
     );
     assert_eq!(
         config.active_edge_widths(),
@@ -451,4 +451,27 @@ fn edgepad_config_rejects_empty_command_action_array() {
         result.as_ref().err().map(String::as_str),
         Some("gestures[0].action: command action requires at least a program")
     );
+}
+
+#[test]
+fn invalid_key_chords_are_rejected_before_startup_or_reload() {
+    for keys in [
+        r#"[]"#,
+        r#"["KEY_LEFTSHIFT"]"#,
+        r#"["KEY_VOLUMEUP", "KEY_LEFTSHIFT"]"#,
+        r#"["KEY_VOLUMEUP", "KEY_VOLUMEUP"]"#,
+        r#"["KEY_LEFTSHIFT", "KEY_A"]"#,
+        r#"["KEY_UNKNOWN_NAME"]"#,
+    ] {
+        let error = EdgepadConfig::parse(&format!(
+            r#"
+            [[sliders]]
+            zone = "top"
+            left = ["program"]
+            right = {{ keys = {keys} }}
+        "#
+        ))
+        .unwrap_err();
+        assert!(error.contains("sliders[0].right"), "{error}");
+    }
 }

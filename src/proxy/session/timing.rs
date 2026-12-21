@@ -2,7 +2,6 @@ use super::super::{ProxyRunLimit, StopAfterFrameLimit, StopToken};
 use std::time::{Duration, Instant};
 
 const UINPUT_IDLE_DRAIN_TIMEOUT: Duration = Duration::from_millis(1000);
-const STOP_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 #[derive(Debug, Default)]
 pub(super) struct RecognitionDeadline {
@@ -113,10 +112,10 @@ impl<'a> ProxyLoopStopper<'a> {
         }
     }
 
-    pub(super) fn poll_timeout(&self) -> Option<Duration> {
+    pub(super) fn stop_token(&self) -> Option<&StopToken> {
         match self.limit {
-            ProxyRunLimit::UntilStopped { .. } => Some(STOP_POLL_INTERVAL),
-            ProxyRunLimit::Frames { .. } => None,
+            ProxyRunLimit::UntilStopped { stop, .. } if !self.draining => Some(stop),
+            _ => None,
         }
     }
 

@@ -35,6 +35,7 @@ fn stopping_the_daemon_waits_for_pending_recognition_without_retaining_history()
     h.frame(release(), 1060, 60);
     stop.stop();
     assert!(!h.idle(70));
+    assert!(h.session.stop_token().is_none());
     assert!(!h.idle(120));
     assert!(h.handler.gestures.is_empty());
     assert!(h.idle(360));
@@ -178,7 +179,7 @@ fn a_release_at_the_drain_deadline_waits_for_tap_recognition() {
     stop.stop();
     assert_eq!(h.frame(Vec::new(), 1010, 10), SessionStep::Continue);
     assert_eq!(h.frame(release(), 1060, 60), SessionStep::Continue);
-    assert_eq!(h.timeout(60), Some(Duration::from_millis(100)));
+    assert_eq!(h.timeout(60), Some(Duration::from_millis(300)));
     assert!(!h.idle(359));
     assert!(h.idle(360));
     assert_eq!(h.handler.gestures.len(), 1);
@@ -186,11 +187,26 @@ fn a_release_at_the_drain_deadline_waits_for_tap_recognition() {
 }
 
 #[test]
-fn idle_daemon_session_wakes_every_100_ms_so_keyboard_queues_drain() {
+fn idle_daemon_waits_for_stop_without_a_periodic_deadline() {
+    let stop = StopToken::new();
     let limit = ProxyRunLimit::UntilStopped {
-        stop: StopToken::new(),
+        stop: stop.clone(),
         idle_drain_timeout: Duration::from_millis(1000),
     };
-    let h = Harness::new(session_config(EngineOptions::default()), &limit);
-    assert_eq!(h.timeout(0), Some(Duration::from_millis(100)));
+    let mut h = Harness::new(session_config(EngineOptions::default()), &limit);
+    assert_eq!(h.timeout(0), None);
+    let waiter = h.session.stop_token().unwrap().clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        waiter.wait_timeout(Duration::from_secs(10)).unwrap();
+        tx.send(waiter.is_stopped()).unwrap();
+    });
+    assert_eq!(
+        rx.recv_timeout(Duration::from_millis(50)),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+    );
+    stop.stop();
+    assert!(rx.recv_timeout(Duration::from_secs(2)).unwrap());
+    worker.join().unwrap();
+    assert!(h.idle(1));
 }

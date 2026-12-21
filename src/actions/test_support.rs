@@ -1,6 +1,6 @@
 use super::{ActionCommandRunner, ActionCommandStatus, ActionShutdownToken};
 use crate::config::{
-    CommandActionConfig, GestureActionConfig, GestureBindingConfig, SliderBindingConfig,
+    GestureActionConfig, GestureBindingConfig, SliderActionConfig, SliderBindingConfig,
 };
 use crate::core::{Gesture, GestureDirection, SliderAxis, SliderDirection, SliderStep, Zone};
 use std::sync::mpsc;
@@ -67,8 +67,8 @@ pub(super) fn slider_binding(
     }
 }
 
-pub(super) fn command_action(argv: Vec<&str>) -> CommandActionConfig {
-    CommandActionConfig::new(argv).expect("test command should be valid")
+pub(super) fn command_action(argv: Vec<&str>) -> SliderActionConfig {
+    SliderActionConfig::command(argv).expect("test command should be valid")
 }
 
 pub(super) fn slider_step(zone: Zone, direction: SliderDirection) -> SliderStep {

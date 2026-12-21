@@ -224,3 +224,75 @@ fn proxy_settle_events_do_not_emit_legacy_abs_positions() {
         .iter()
         .any(|event| event.kind == EV_ABS && event.code == ABS_X));
 }
+
+#[test]
+fn idle_wait_blocks_until_reload_then_blocks_again_until_stopped() {
+    use std::os::unix::net::UnixStream;
+    use std::sync::mpsc;
+
+    let (touchpad, _peer) = UnixStream::pair().unwrap();
+    let stop = StopToken::new();
+    let token = stop.clone();
+    let (tx, rx) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let mut fds = Vec::new();
+        for _ in 0..2 {
+            let ready = wait_for_proxy_events(
+                &mut fds,
+                touchpad.as_raw_fd(),
+                std::iter::empty(),
+                Some(&token),
+                None,
+            )
+            .unwrap();
+            assert!(!ready.touchpad && !ready.keyboards);
+            tx.send(token.is_stopped()).unwrap();
+        }
+    });
+
+    let timeout = Duration::from_secs(2);
+    let quiet = Duration::from_millis(150);
+    assert_eq!(rx.recv_timeout(quiet), Err(mpsc::RecvTimeoutError::Timeout));
+    stop.wake();
+    assert!(!rx.recv_timeout(timeout).unwrap());
+    assert_eq!(rx.recv_timeout(quiet), Err(mpsc::RecvTimeoutError::Timeout));
+    stop.stop();
+    assert!(rx.recv_timeout(timeout).unwrap());
+    worker.join().unwrap();
+}
+
+#[test]
+fn proxy_wait_distinguishes_keyboard_touch_and_disconnects() {
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixStream;
+
+    let (touchpad, mut pad_writer) = UnixStream::pair().unwrap();
+    let (mut keyboard, mut key_writer) = UnixStream::pair().unwrap();
+    let stop = StopToken::new();
+    let mut fds = Vec::new();
+    let mut wait = |keyboard: &UnixStream| {
+        wait_for_proxy_events(
+            &mut fds,
+            touchpad.as_raw_fd(),
+            std::iter::once(keyboard.as_raw_fd()),
+            Some(&stop),
+            Some(Duration::ZERO),
+        )
+    };
+
+    key_writer.write_all(b"k").unwrap();
+    let ready = wait(&keyboard).unwrap();
+    assert!(ready.keyboards && !ready.touchpad);
+    pad_writer.write_all(b"t").unwrap();
+    let ready = wait(&keyboard).unwrap();
+    assert!(ready.keyboards && ready.touchpad);
+    keyboard.read_exact(&mut [0]).unwrap();
+    let ready = wait(&keyboard).unwrap();
+    assert!(!ready.keyboards && ready.touchpad);
+
+    drop(key_writer);
+    assert!(wait(&keyboard).unwrap().keyboards);
+    assert!(crate::device::wait_for_fd_readable(keyboard.as_raw_fd(), Duration::ZERO).is_err());
+    drop(pad_writer);
+    assert!(wait(&keyboard).is_err());
+}

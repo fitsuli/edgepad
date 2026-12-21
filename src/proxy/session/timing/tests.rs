@@ -212,7 +212,6 @@ fn until_stopped_idle_poll_wakes_stopped_idle_loop() {
     };
     let mut stopper = ProxyLoopStopper::new(&limit);
 
-    assert_eq!(stopper.poll_timeout(), Some(STOP_POLL_INTERVAL));
     assert!(!stopper.observe_idle_poll(false));
     stop.stop();
 

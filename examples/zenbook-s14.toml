@@ -9,11 +9,11 @@ typing_lockout_ms = 300
 [[sliders]]
 zone = "left"
 step = 0.03
-up = ["edgepad-keys", "volume-up"]
-down = ["edgepad-keys", "volume-down"]
+up = { keys = ["KEY_LEFTSHIFT", "KEY_VOLUMEUP"] }
+down = { keys = ["KEY_LEFTSHIFT", "KEY_VOLUMEDOWN"] }
 
 [[sliders]]
 zone = "right"
 step = 0.075
-up = ["edgepad-keys", "brightness-up"]
-down = ["edgepad-keys", "brightness-down"]
+up = { keys = ["KEY_BRIGHTNESSUP"] }
+down = { keys = ["KEY_BRIGHTNESSDOWN"] }

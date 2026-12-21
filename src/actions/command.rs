@@ -3,6 +3,8 @@ use std::sync::{
     Arc,
 };
 
+use super::keys::MediaKeyboard;
+use crate::config::MediaKeys;
 use crate::core::{Gesture, GestureDirection, SliderDirection, SliderStep, Zone};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,7 +50,38 @@ impl ActionShutdownToken {
 #[derive(Debug)]
 pub(super) struct ActionCommand {
     pub source: ActionSource,
-    pub argv: Vec<String>,
+    pub action: Action,
+}
+
+#[derive(Debug)]
+pub(super) enum Action {
+    Program(Vec<String>),
+    Keys {
+        keyboard: MediaKeyboard,
+        keys: MediaKeys,
+    },
+}
+
+impl ActionCommand {
+    pub(super) fn run(
+        &self,
+        runner: &mut impl ActionCommandRunner,
+        shutdown: &ActionShutdownToken,
+    ) -> Result<(), String> {
+        let source = self.source;
+        match &self.action {
+            Action::Program(argv) => match runner.run(argv, shutdown) {
+                Ok(status) if status.success => Ok(()),
+                Ok(_) => Err(format!(
+                    "command exited unsuccessfully: {source} argv={argv:?}"
+                )),
+                Err(err) => Err(format!("command failed: {source} argv={argv:?}: {err}")),
+            },
+            Action::Keys { keyboard, keys } => keyboard
+                .tap(*keys)
+                .map_err(|err| format!("keys failed: {source} keys={keys:?}: {err}")),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]

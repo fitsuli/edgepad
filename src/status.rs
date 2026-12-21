@@ -291,37 +291,31 @@ fn actions_status_line(config: &EdgepadConfig) -> StatusLine {
         .gestures
         .iter()
         .filter_map(|binding| match &binding.action {
-            crate::config::GestureActionConfig::Command { argv } => argv.first(),
+            crate::config::GestureActionConfig::Command { argv } => {
+                argv.first().map(String::as_str)
+            }
             crate::config::GestureActionConfig::Log => None,
         })
         .collect::<BTreeSet<_>>();
     for slider in &config.sliders {
-        if let Some(program) = slider.negative.argv.first() {
-            commands.insert(program);
-        }
-        if let Some(program) = slider.positive.argv.first() {
-            commands.insert(program);
-        }
+        commands.extend(slider.negative.program());
+        commands.extend(slider.positive.program());
     }
-    let command_count = commands.len();
-
-    let detail = match command_count {
-        0 => format!(
-            "{}, {}; log actions only",
-            binding_count_label(config.gestures.len()),
-            slider_count_label(config.sliders.len())
-        ),
-        1 => format!(
-            "{}, {}, 1 command",
-            binding_count_label(config.gestures.len()),
-            slider_count_label(config.sliders.len())
-        ),
-        count => format!(
-            "{}, {}, {count} commands",
-            binding_count_label(config.gestures.len()),
-            slider_count_label(config.sliders.len())
-        ),
-    };
+    let uses_keys = config.sliders.iter().any(|slider| slider.uses_keys());
+    let mut detail = format!(
+        "{}, {}",
+        binding_count_label(config.gestures.len()),
+        slider_count_label(config.sliders.len())
+    );
+    match commands.len() {
+        0 if !uses_keys => detail.push_str("; log actions only"),
+        0 => (),
+        1 => detail.push_str(", 1 command"),
+        count => detail.push_str(&format!(", {count} commands")),
+    }
+    if uses_keys {
+        detail.push_str(", native media keys");
+    }
 
     StatusLine::ok(StatusSubject::Actions, detail)
 }

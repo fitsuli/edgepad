@@ -8,7 +8,6 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
-use std::thread;
 use std::time::{Duration, Instant};
 
 use edgepad::actions::{ActionDispatcher, ActionDispatcherStats};
@@ -27,8 +26,6 @@ use signals::install_daemon_signal_handlers;
 
 const DAEMON_IDLE_DRAIN_TIMEOUT: Duration = Duration::from_millis(1000);
 
-const DAEMON_SIGNAL_POLL_INTERVAL: Duration = Duration::from_millis(50);
-
 const DAEMON_STARTUP_RETRY_TIMEOUT: Duration = Duration::from_secs(30);
 
 const DAEMON_STARTUP_RETRY_INTERVAL: Duration = Duration::from_millis(500);
@@ -40,6 +37,7 @@ const DAEMON_STARTUP_RETRY_ENV: &str = "EDGEPAD_DAEMON_STARTUP_RETRY_MS";
 #[derive(Debug)]
 enum DaemonStartupError {
     Device(DeviceResolveError),
+    ActionDevice(String),
     Proxy(ProxyError),
 }
 
@@ -53,6 +51,7 @@ impl DaemonStartupError {
                 | DeviceResolveError::NoTouchpadCandidates { .. } => true,
                 DeviceResolveError::AmbiguousTouchpads { .. } => false,
             },
+            Self::ActionDevice(_) => true,
             Self::Proxy(err) => Self::should_retry_proxy(err),
         }
     }
@@ -91,6 +90,7 @@ impl std::fmt::Display for DaemonStartupError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Device(err) => err.fmt(f),
+            Self::ActionDevice(err) => f.write_str(err),
             Self::Proxy(err) => err.fmt(f),
         }
     }
@@ -100,6 +100,7 @@ impl std::error::Error for DaemonStartupError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Device(err) => Some(err),
+            Self::ActionDevice(_) => None,
             Self::Proxy(err) => Some(err),
         }
     }
@@ -138,11 +139,7 @@ struct DaemonRuntimeHandler {
 impl DaemonRuntimeHandler {
     fn new(args: &DaemonArgs, reload: ReloadToken) -> Result<Self, String> {
         Ok(Self {
-            dispatcher: ActionDispatcher::new_with_sliders(
-                args.config.gestures.clone(),
-                args.config.sliders.clone(),
-                DAEMON_ACTION_QUEUE_CAPACITY,
-            )?,
+            dispatcher: ActionDispatcher::new(Vec::new(), DAEMON_ACTION_QUEUE_CAPACITY)?,
             config_path: args.config_path.clone(),
             overrides: args.overrides.clone(),
             active_config: args.config.clone(),
@@ -190,8 +187,13 @@ impl DaemonRuntimeHandler {
             engine_options: candidate.engine_options(),
             slider_specs: candidate.slider_specs(),
         };
-        self.dispatcher
-            .reconfigure(candidate.gestures.clone(), candidate.sliders.clone());
+        if let Err(err) = self
+            .dispatcher
+            .reconfigure(candidate.gestures.clone(), candidate.sliders.clone())
+        {
+            eprintln!("edgepad daemon: reload rejected: {err}; keeping previous configuration");
+            return None;
+        }
         self.active_config = candidate;
         eprintln!(
             "edgepad daemon: reload complete; edge_widths={} gesture_bindings={} sliders={}",
@@ -295,10 +297,14 @@ fn run_daemon_proxy_with_startup_retry(
         }
 
         let _ = runtime.apply_pending_reload();
-        let config = runtime.active_config().clone();
 
         let run_result: Result<_, DaemonStartupError> = (|| {
+            let config = &runtime.active_config;
             let device_path = config.device.resolve(input_root)?;
+            runtime
+                .dispatcher
+                .reconfigure(config.gestures.clone(), config.sliders.clone())
+                .map_err(DaemonStartupError::ActionDevice)?;
             let edge_widths = config.active_edge_widths();
             if last_announced_device.as_ref() != Some(&device_path) {
                 eprintln!(
@@ -358,26 +364,12 @@ fn run_daemon_proxy_with_startup_retry(
 
                 let remaining = startup_retry_timeout.saturating_sub(elapsed);
                 let retry_delay = DAEMON_STARTUP_RETRY_INTERVAL.min(remaining);
-                if !wait_for_daemon_startup_retry(&stop, retry_delay) {
-                    eprintln!("edgepad daemon: stopped before startup completed");
-                    return Ok(None);
-                }
+                stop.wait_timeout(retry_delay)
+                    .map_err(|err| format!("failed to wait for daemon startup retry: {err}"))?;
             }
             Err(err) => return Err(err.to_string()),
         }
     }
-}
-
-fn wait_for_daemon_startup_retry(stop: &StopToken, delay: Duration) -> bool {
-    let started_at = Instant::now();
-    while started_at.elapsed() < delay {
-        if stop.is_stopped() {
-            return false;
-        }
-        let remaining = delay.saturating_sub(started_at.elapsed());
-        thread::sleep(DAEMON_SIGNAL_POLL_INTERVAL.min(remaining));
-    }
-    !stop.is_stopped()
 }
 
 #[cfg(test)]

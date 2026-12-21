@@ -16,8 +16,8 @@ fn release_example_config_parses_and_uses_axis_appropriate_gestures() {
             "release example sliders should use side zones: {slider:?}"
         );
         assert_eq!(slider.axis, SliderAxis::Vertical);
-        assert!(!slider.negative.argv.is_empty());
-        assert!(!slider.positive.argv.is_empty());
+        assert!(slider.negative.program().is_some());
+        assert!(slider.positive.program().is_some());
     }
 
     for binding in &config.gestures {

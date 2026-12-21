@@ -1,3 +1,4 @@
+use std::os::fd::RawFd;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -7,7 +8,7 @@ use crate::core::{
 use crate::device::KeyboardMonitor;
 use crate::raw::{RawEvent, RawOutputComposer, RawOutputSink};
 
-use super::{GestureHandler, ProxyRunLimit, ProxyRuntimeStats};
+use super::{GestureHandler, ProxyRunLimit, ProxyRuntimeStats, StopToken};
 mod input;
 mod output;
 mod timing;
@@ -96,8 +97,7 @@ impl<'a> ProxySession<'a> {
     pub(super) fn poll_timeout(&self, now: Instant) -> Option<Duration> {
         let timeout = self
             .drain_deadline
-            .map(|deadline| deadline.saturating_duration_since(now))
-            .or_else(|| self.stopper.poll_timeout());
+            .map(|deadline| deadline.saturating_duration_since(now));
         match (timeout, self.recognition_deadline.poll_timeout(now)) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
@@ -203,8 +203,14 @@ impl<'a> ProxySession<'a> {
         Ok(false)
     }
 
-    /// Call after every device poll, idle or not. Daemon polls wake at least
-    /// every 100 ms, which keeps the keyboard queues from overflowing.
+    pub(super) fn stop_token(&self) -> Option<&StopToken> {
+        self.stopper.stop_token()
+    }
+
+    pub(super) fn keyboard_fds(&self) -> impl Iterator<Item = RawFd> + '_ {
+        self.keyboards.fds()
+    }
+
     pub(super) fn observe_keyboards(&mut self) {
         if let Some(pressed_at) = self.keyboards.latest_press() {
             self.engine.record_key_press(pressed_at);

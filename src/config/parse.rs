@@ -12,13 +12,14 @@ use super::validation::{
     validate_slider_step, validate_swipe_min_distance, validate_tap_max_duration_ms,
 };
 use super::{
-    CommandActionConfig, DeviceConfig, EdgeWidthOverrides, EdgepadConfig, GestureActionConfig,
-    GestureBindingConfig, SliderBindingConfig, DEFAULT_SLIDER_STEP,
+    DeviceConfig, EdgeWidthOverrides, EdgepadConfig, GestureActionConfig, GestureBindingConfig,
+    SliderActionConfig, SliderBindingConfig, DEFAULT_SLIDER_STEP,
 };
 
 mod schema;
 use schema::{
-    RawEdgepadConfig, RawGestureActionConfig, RawGestureBindingConfig, RawSliderBindingConfig,
+    RawEdgepadConfig, RawGestureActionConfig, RawGestureBindingConfig, RawSliderActionConfig,
+    RawSliderBindingConfig,
 };
 
 impl EdgepadConfig {
@@ -262,16 +263,20 @@ fn default_slider_axis(zone: Zone) -> SliderAxis {
 fn parse_required_slider_action(
     label: &str,
     direction: &str,
-    raw: Option<Vec<String>>,
-) -> Result<CommandActionConfig, String> {
-    let argv = raw.ok_or_else(|| format!("{label}.{direction} is required"))?;
-    CommandActionConfig::new(argv).map_err(|err| format!("{label}.{direction}: {err}"))
+    raw: Option<RawSliderActionConfig>,
+) -> Result<SliderActionConfig, String> {
+    let action = raw.ok_or_else(|| format!("{label}.{direction} is required"))?;
+    match action {
+        RawSliderActionConfig::Command(argv) => SliderActionConfig::command(argv),
+        RawSliderActionConfig::Keys { keys } => SliderActionConfig::keys(&keys),
+    }
+    .map_err(|err| format!("{label}.{direction}: {err}"))
 }
 
 fn reject_slider_action(
     label: &str,
     direction: &str,
-    raw: Option<Vec<String>>,
+    raw: Option<RawSliderActionConfig>,
 ) -> Result<(), String> {
     if raw.is_some() {
         return Err(format!(
